@@ -6,13 +6,34 @@
 //   npm run test-arkivet
 
 import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile, stat, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const STATUS_FIL = path.join(homedir(), ".livboj", "status.json");
+const STATUS_MAPP = path.join(homedir(), ".livboj");
+const STATUS_FIL = path.join(STATUS_MAPP, "status.json");
+const LOGG_FIL = path.join(STATUS_MAPP, "test-arkivet.log");
+
+// Appen fångar stdout i en dialogruta som försvinner när man klickar OK.
+// Skriv samma rader till fil, så att testet går att granska i efterhand.
+function logg(text) {
+  console.log(text);
+  try {
+    appendFileSync(LOGG_FIL, `${text}\n`);
+  } catch { /* går inte att logga — dialogen visar ändå texten */ }
+}
+logg(`\n=== Teståterställning ${new Date().toLocaleString("sv-SE")} ===`);
+
+// Skriptet är rak top-level-kod: ett kast blir en unhandledRejection. Fånga den
+// så att felet hamnar i loggen och inte bara i appens dialogruta.
+process.on("unhandledRejection", (fel) => {
+  logg(`FEL: ${fel?.message ?? fel}`);
+  console.error(`Testet misslyckades: ${fel?.message ?? fel}`);
+  process.exit(1);
+});
 
 let konfig;
 try {
@@ -52,7 +73,7 @@ const filer = rader
   .filter((p) => p?.type === "file" && p.size > 0);
 if (filer.length === 0) throw new Error("Hittade inga filer i senaste snapshot.");
 const vald = filer[Math.floor(Math.random() * filer.length)];
-console.log(`Testar: ${vald.path} (${(vald.size / 1024).toFixed(1)} kB)`);
+logg(`Testar: ${vald.path} (${(vald.size / 1024).toFixed(1)} kB)`);
 
 // Återställ till tillfällig mapp
 const mal = await mkdtemp(path.join(tmpdir(), "livboj-test-"));
@@ -66,10 +87,10 @@ try {
   const original = await readFile(vald.path);
   const kopia = await readFile(aterstalld);
   if (!original.equals(kopia)) throw new Error("Innehållet skiljer sig från originalet!");
-  console.log("Innehållet är identiskt med originalet.");
+  logg("Innehållet är identiskt med originalet.");
 } catch (fel) {
   if (fel.code !== "ENOENT") throw fel;
-  console.log("(Originalet finns inte längre lokalt — storlekskontroll räcker.)");
+  logg("(Originalet finns inte längre lokalt — storlekskontroll räcker.)");
 }
 await rm(mal, { recursive: true, force: true });
 
@@ -78,4 +99,4 @@ let status = {};
 try { status = JSON.parse(await readFile(STATUS_FIL, "utf8")); } catch { /* första gången */ }
 status.senasteTestaterstallning = new Date().toISOString();
 await writeFile(STATUS_FIL, JSON.stringify(status, null, 2));
-console.log("GODKÄNT — teståterställningen är registrerad.");
+logg("GODKÄNT — teståterställningen är registrerad.");

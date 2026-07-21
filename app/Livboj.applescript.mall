@@ -14,7 +14,7 @@ on run
 		return
 	end try
 
-	set menyn to {"Återställ filer …", "Se alla säkerhetskopior", "Kör backup nu", "Testa arkivet", "Öppna backupdisken", "Öppna instruktionen (LÄS MIG FÖRST)"}
+	set menyn to {"Återställ filer …", "Se alla säkerhetskopior", "Kör backup nu", "Testa arkivet", "Visa loggen", "Öppna backupdisken", "Öppna instruktionen (LÄS MIG FÖRST)"}
 	set valet to choose from list menyn with prompt "Vad vill du göra?" default items {"Återställ filer …"} with title "Livboj"
 	if valet is false then return
 	set valet to item 1 of valet
@@ -27,6 +27,8 @@ on run
 		korBackup()
 	else if valet is "Testa arkivet" then
 		testaArkivet()
+	else if valet is "Visa loggen" then
+		visaLoggen()
 	else if valet is "Öppna backupdisken" then
 		do shell script "open " & quoted form of volymen
 	else
@@ -75,6 +77,19 @@ on korBackup()
 	do shell script "mkdir -p \"$HOME/.livboj\" && touch \"$HOME/.livboj/kor-nu\" && launchctl kickstart gui/$(id -u)/livboj.backup-disk"
 	display notification "Backupen kör i bakgrunden — en notis kommer när den är klar." with title "Livboj"
 end korBackup
+
+-- Notiserna kan bara rymma en rad. Loggen har hela sanningen — den ska gå att
+-- nå utan Terminal, annars är ett fel i praktiken osynligt.
+on visaLoggen()
+	set loggen to (POSIX path of (path to home folder)) & ".livboj/backup.log"
+	try
+		do shell script "test -f " & quoted form of loggen
+	on error
+		display dialog "Ingen logg finns ännu — backupen har inte körts på den här datorn." buttons {"OK"} default button "OK" with title "Livboj"
+		return
+	end try
+	do shell script "open -e " & quoted form of loggen
+end visaLoggen
 
 on testaArkivet()
 	display notification "Testar arkivet — tar en liten stund …" with title "Livboj"

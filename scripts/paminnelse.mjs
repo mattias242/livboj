@@ -36,6 +36,15 @@ if (status.senasteLyckade) {
   }
 }
 
+// Ett misslyckat försök som ingen tittat på är värre än ingen backup alls —
+// det ser ut som att allt fungerar. Peka på loggen.
+if (status.senasteForsok) {
+  notis(
+    "Livboj: senaste backup misslyckades",
+    "Öppna Livboj-appen och välj \"Visa loggen\" (~/.livboj/backup.log)."
+  );
+}
+
 const arMandag = new Date().getDay() === 1;
 const testGammal = !status.senasteTestaterstallning || dagarSedan(status.senasteTestaterstallning) > 90;
 if (arMandag && testGammal) {

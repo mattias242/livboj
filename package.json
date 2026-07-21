@@ -13,6 +13,7 @@
     "init": "node scripts/init.mjs",
     "backup": "node scripts/livboj.mjs --force",
     "test-arkivet": "node scripts/testaterstallning.mjs",
+    "logg": "tail -n 200 ~/.livboj/backup.log",
     "bygg-app": "node scripts/bygg-app.mjs"
   }
 }
