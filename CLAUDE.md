@@ -41,8 +41,8 @@ avsiktligt tomt på användardata och kan forkas publikt:
 
 - `livboj.config.mjs` — genereras av init. `volym`, `arkivMapp`, `nyckelring`,
   `restic`, `sparrTimmar`, `aterforsokMinuter`, `projektRotar`, `gallring`,
-  `lasKontroll`, `icloud` (`{ evict, minFrittGb, tidsgransMinuter }` — alla har
-  defaults, blocket är valfritt).
+  `lasKontroll`, `icloud` (`{ frigorDisk, minFrittGb, tidsgransMinuter,
+  maxSkalFiler, maxSkalMb }` — alla har defaults, blocket är valfritt).
 - `manifest.mjs` — kopieras från `manifest.exempel.mjs`. Lista av
   `{ projekt, sokvagar }`. Tom `sokvagar` = medvetet beslut ("bara kod, GitHub
   räcker") och tystar varningen.
@@ -50,8 +50,8 @@ avsiktligt tomt på användardata och kan forkas publikt:
 **`scripts/livboj.mjs` är motorn.** Flöde: spärrkontroller → exportörer →
 manifest expanderas till sökvägar → **iCloud-materialisering** → `restic backup
 --files-from` → `forget` (med `--prune` på söndagar) → `check
---read-data-subset` → status.json + notis. iCloud-filerna vräks ut igen i ett
-`finally`, oavsett utfall.
+--read-data-subset` → status.json + notis. De lokala iCloud-kopiorna tas bort
+igen i ett `finally`, oavsett utfall.
 
 Fyra spärrar innan något körs, i tur och ordning: disken måste vara monterad;
 `~/.livboj/kor.pid` får inte peka på en levande process; `~/.livboj/kor-nu`
@@ -90,24 +90,25 @@ ligger iCloud Drive-filer som *dataless* skal på disken — logisk storlek finn
 men innehållet bor i molnet. Läser restic ett skal arkiveras ett tomt skal, och
 hela poängen (en offline, ärvbar iCloud-kopia) tyst uteblir. `materialiseraICloud()`
 hämtar därför hem innehållet (`brctl download`) *före* backup, och `finally`
-vräker ut det igen (`brctl evict`) så disken inte fylls — bara filer vi själva
-hämtade rörs.
+tar bort de lokala kopiorna igen (`brctl evict`) så disken inte fylls — bara
+filer vi själva hämtade hem rörs.
 
 Fyra saker att inte gå vilse på:
 - **"Är den hemma?" avgörs av allokerade block**, inte av `.icloud`-namn (finns
   inte på nyare macOS) eller Spotlight (`kMDItemIsCloudItem` är opålitligt): en
-  fil är moln-bara när `block×512 < logisk storlek` och nästan inga block finns
-  (`NASTAN_TOMT`). Glesa men lokala filer undantas.
+  fil finns bara i molnet när `block×512 < logisk storlek` och nästan inga block
+  finns (`NASTAN_TOMT`). Glesa men lokala filer undantas.
 - **`brctl download` är fire-and-forget** — den återvänder före nedladdningen.
   Vi pollar filsystemet tills blocken täcker storleken, med tidsgräns och
   stall-brytare (flatlinjande nedladdning = dött nät).
 - **Delta:** första körningen hämtar allt (`status.icloudSeedad` är falskt),
   sedan bara filer ändrade efter `senasteLyckade`. Detta bygger på att restic
-  hoppar över oförändrade utvräkta filer och återanvänder förra snapshots
-  riktiga innehåll — därför körs backup med **`--ignore-ctime --ignore-inode`**
-  (utvräkning rör ctime/inode; oförändrat känns igen på mtime+storlek). Rör inte
-  de flaggorna utan att förstå den kopplingen.
-- **Kvarstår moln-bara filer efter materialiseringen avbryts backupen** — hellre
+  hoppar över oförändrade filer vars lokala kopia tagits bort, och återanvänder
+  förra snapshots riktiga innehåll — därför körs backup med
+  **`--ignore-ctime --ignore-inode`** (att ta bort/hämta hem rör ctime/inode;
+  oförändrat känns igen på mtime+storlek). Rör inte de flaggorna utan att förstå
+  den kopplingen.
+- **Finns filer kvar bara i molnet efter materialiseringen avbryts backupen** — hellre
   ingen backup än ett arkiv fullt av skal. Det var själva buggen som gömde sig
   bakom en "lyckad" notis.
 - **Massnedladdning skalar inte.** Verifierat i skarpt läge: `brctl download` av

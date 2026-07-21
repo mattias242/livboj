@@ -160,8 +160,8 @@ function korResticBackup(args, { tillatnaKoder = [0] } = {}) {
 // filens logiska storlek finns kvar, men nästan inga block är allokerade —
 // innehållet bor i molnet. restic läser då ett tomt skal och arkiverar det som
 // om det vore filen. Därför hämtar vi hem innehållet FÖRE backup, verifierar att
-// det verkligen ligger lokalt, och vräker ut det igen EFTERÅT så disken inte
-// fylls. Sanningen om "är den hemma?" kommer från filsystemet, inte från namnet
+// det verkligen ligger lokalt, och tar bort den lokala kopian igen EFTERÅT så
+// disken inte fylls. Sanningen om "är den hemma?" kommer från filsystemet, inte från namnet
 // (`.icloud`-ändelsen finns inte längre på nyare macOS) och inte från Spotlight
 // (kMDItemIsCloudItem är opålitligt) — utan från allokerade block.
 const BLOCK = 512;
@@ -170,8 +170,8 @@ const NASTAN_TOMT = 4096; // färre allokerade byte än så = i praktiken bara e
 const ihopar = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 const skalcitat = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-// En fil är moln-bara (dataless) när den har innehåll men nästan inga block —
-// glesa men lokala filer (mycket allokerat, men < logisk storlek) undantas.
+// En fil finns bara i molnet (dataless) när den har innehåll men nästan inga
+// block — glesa men lokala filer (mycket allokerat, men < logisk storlek) undantas.
 const arDataless = (f) => f.logiskt > 0 && f.fysiskt < NASTAN_TOMT && f.fysiskt < f.logiskt;
 // Materialiseringen är klar för en fil när blocken täcker den logiska storleken.
 const arKlar = (f) => f.fysiskt >= f.logiskt;
@@ -190,17 +190,20 @@ function icloudSkanna(rot) {
   return filer;
 }
 
-function vrakICloud(sokvagar) {
+// Tar bort de lokala kopiorna igen (brctl evict) — innehållet finns kvar i
+// molnet, det är bara diskutrymmet som frigörs.
+function frigorICloud(sokvagar) {
   for (const grupp of ihopar(sokvagar, 400)) {
     spawnSync("/usr/bin/brctl", ["evict", ...grupp], { timeout: 120_000 });
   }
 }
 
-// Hämtar hem moln-bara iCloud-filer och väntar tills de faktiskt ligger lokalt.
-// `sedan` = ISO-tid: hämta bara filer ändrade efter den (delta — resten har
-// restic redan riktigt innehåll för i förra snapshot). null = hämta allt (första
-// gången, innan arkivet innehåller något annat än skal).
-// Returnerar { hamtade } att vräka efteråt, och { kvar } som förblev moln-bara.
+// Hämtar hem iCloud-filer som bara finns i molnet och väntar tills de faktiskt
+// ligger lokalt. `sedan` = ISO-tid: hämta bara filer ändrade efter den (delta —
+// resten har restic redan riktigt innehåll för i förra snapshot). null = hämta
+// allt (första gången, innan arkivet innehåller något annat än skal).
+// Returnerar { hamtade } vars lokala kopior tas bort efteråt, och { kvar } som
+// fortfarande bara finns i molnet.
 async function materialiseraICloud(rotter, sedan) {
   // Full skivåtkomst? Utan den ger macOS EPERM redan på att lista trädet — då
   // ser vi 0 filer, hämtar hem ingenting, och backupen skulle tyst arkivera en
@@ -264,7 +267,7 @@ async function materialiseraICloud(rotter, sedan) {
   }
   if (interaktiv) process.stdout.write("\r\x1b[K");
 
-  // Slutstatus: vad är fortfarande genuint moln-bara (nästan inga block)?
+  // Slutstatus: vad finns fortfarande bara i molnet (nästan inga block)?
   // En fil som fått riktig allokering men är gles räknas som hemma.
   const slut = new Map(rotter.flatMap(icloudSkanna).map((f) => [f.sokvag, f]));
   const kvar = [...onskade].map((p) => slut.get(p)).filter((f) => f && arDataless(f));
@@ -364,7 +367,7 @@ if (!force && !korNu && status.senasteForsok) {
 
 console.log(`\n=== Livboj ${new Date().toLocaleString("sv-SE")} ===`);
 const varningar = [];
-let icloudHamtade = [];      // iCloud-filer vi materialiserade — vräks ut i finally
+let icloudHamtade = [];      // iCloud-filer vi hämtade hem — lokala kopior tas bort i finally
 let icloudNarvarande = false; // fanns iCloud i manifestet den här körningen?
 let felUppstod = false;       // sätts i catch så finally hinner städa före exit(1)
 
@@ -414,7 +417,7 @@ try {
 
   // iCloud: hämta hem skalen till riktigt innehåll innan restic läser dem.
   // Första gången hämtas allt (arkivet har bara skal); därefter bara det som
-  // ändrats sedan senaste lyckade backup (delta). Kvarstår moln-bara filer
+  // ändrats sedan senaste lyckade backup (delta). Finns filer kvar bara i molnet
   // avbryter vi hellre än att arkivera tomma skal — det var ju hela buggen.
   const icloudRotter = vagar.filter((v) => v.includes("Mobile Documents"));
   if (icloudRotter.length) {
@@ -423,7 +426,7 @@ try {
       icloudRotter,
       status.icloudSeedad ? status.senasteLyckade : null
     );
-    icloudHamtade = hamtade; // vräks ut i finally, oavsett utfall
+    icloudHamtade = hamtade; // lokala kopior tas bort i finally, oavsett utfall
     if (kvar.length) {
       // Enstaka filer går aldrig att hämta hem (raderade i molnet, konflikter).
       // Att blockera hela backupen för en handfull skal vore fel — men många
@@ -475,8 +478,8 @@ try {
     "--exclude", "node_modules",
     "--exclude", "*.icloud",
     // iCloud-delta bygger på att restic HOPPAR ÖVER oförändrade filer och
-    // återanvänder förra snapshots riktiga innehåll — även när vi vräkt ut dem
-    // till skal igen. Utvräkning/omnedladdning rör ctime och inode, så vi låter
+    // återanvänder förra snapshots riktiga innehåll — även när vi tagit bort den
+    // lokala kopian igen. Att ta bort/hämta hem rör ctime och inode, så vi låter
     // restic känna igen "oförändrad" på mtime+storlek (verifierat: återställer
     // byte-för-byte identiskt innehåll ur föräldern).
     "--ignore-ctime",
@@ -552,12 +555,12 @@ try {
   notis("Livboj: backup MISSLYCKADES ✗", `${text} • ${LOGG_HINT}`);
   felUppstod = true;
 } finally {
-  // Vräk ut det vi hämtade hem — disken tillbaka till skal, oavsett utfall.
-  // Bara filer VI materialiserade rörs; det du själv valt att behålla lokalt
-  // lämnas i fred. `icloud.evict: false` i config stänger av utvräkningen.
-  if (icloudHamtade.length && (konfig.icloud?.evict ?? true)) {
-    console.log(`Vräker ut ${icloudHamtade.length} iCloud-filer (frigör disken) …`);
-    vrakICloud(icloudHamtade);
+  // Ta bort de lokala kopiorna vi hämtade hem — disken tillbaka till skal,
+  // oavsett utfall. Bara filer VI hämtade hem rörs; det du själv valt att behålla
+  // lokalt lämnas i fred. `icloud.frigorDisk: false` i config låter dem ligga kvar.
+  if (icloudHamtade.length && (konfig.icloud?.frigorDisk ?? true)) {
+    console.log(`Frigör disken — tar bort ${icloudHamtade.length} lokala iCloud-kopior …`);
+    frigorICloud(icloudHamtade);
   }
   await rm(PID_FIL, { force: true });
 }
