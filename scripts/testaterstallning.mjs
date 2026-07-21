@@ -92,11 +92,20 @@ try {
   if (fel.code !== "ENOENT") throw fel;
   logg("(Originalet finns inte längre lokalt — storlekskontroll räcker.)");
 }
-await rm(mal, { recursive: true, force: true });
-
-// Registrera godkänt test
+// Registrera godkänt test FÖRST — testet lyckades, en strulig städning ska inte
+// kasta bort resultatet (och göra att påminnelsen fortsätter tjata).
 let status = {};
 try { status = JSON.parse(await readFile(STATUS_FIL, "utf8")); } catch { /* första gången */ }
 status.senasteTestaterstallning = new Date().toISOString();
 await writeFile(STATUS_FIL, JSON.stringify(status, null, 2));
 logg("GODKÄNT — teståterställningen är registrerad.");
+
+// Städa den tillfälliga mappen sist. restic återskapar källans rättigheter, och
+// iCloud-mappar är dr-x------ (ingen skrivrätt) — då nekar rmdir med EACCES. Gör
+// trädet skrivbart först, och låt aldrig städningen fälla ett godkänt test.
+try {
+  spawnSync("/bin/chmod", ["-R", "u+w", mal]);
+  await rm(mal, { recursive: true, force: true });
+} catch (fel) {
+  logg(`(kunde inte städa ${mal}: ${fel.code ?? fel.message} — OS rensar /tmp så småningom)`);
+}
